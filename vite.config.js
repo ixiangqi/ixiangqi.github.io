@@ -20,7 +20,7 @@ export default defineConfig({
 		VitePWA({
 			registerType: "autoUpdate",
 			scope: "/",
-			includeAssets: ["pieces/*.svg", "icons/*.png"],
+			includeAssets: ["pieces/*.svg", "icons/*"],
 			manifest: {
 				name: "象棋",
 				short_name: "象棋",

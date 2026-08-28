@@ -1,84 +1,53 @@
 import { mkdirSync, writeFileSync } from "fs"
+import { execFileSync } from "child_process"
 
-// Minimal PNG icons are awkward to hand-write, so we ship SVG-based icons by
-// rasterizing through a data-driven canvas would need a browser. Instead we
-// write simple SVG icons and reference them; PWA accepts png best, so we emit
-// a flat-color png via a tiny encoder.
+// The app icon is one xiangqi piece carrying 象, the first character of 象棋 — the same wood
+// disc, ink ring and brush character the board pieces use (see make-pieces.mjs), so the
+// launcher icon and the pieces on the board are visibly the same object.
+//
+// It used to be a flat #b5651d square written by a hand-rolled PNG encoder: no glyph, no
+// disc, nothing to recognise. Drawing it as SVG and rasterizing with rsvg-convert is both
+// shorter and gives a real icon.
 
-function pngSolid(size, red, green, blue) {
-	// Build a minimal truecolor PNG, single solid color. zlib stored blocks.
-	const crcTable = []
-	for (let n = 0; n < 256; n++) {
-		let c = n
-		for (let k = 0; k < 8; k++) {
-			if (c & 1) {
-				c = 0xedb88320 ^ (c >>> 1)
-			} else {
-				c = c >>> 1
-			}
-		}
-		crcTable[n] = c >>> 0
-	}
-	function crc32(bytes) {
-		let c = 0xffffffff
-		for (const byte of bytes) {
-			c = crcTable[(c ^ byte) & 0xff] ^ (c >>> 8)
-		}
-		return (c ^ 0xffffffff) >>> 0
-	}
-	function chunk(type, data) {
-		const typeBytes = [...type].map((char) => char.charCodeAt(0))
-		const body = [...typeBytes, ...data]
-		const length = data.length
-		const lengthBytes = [(length >>> 24) & 255, (length >>> 16) & 255, (length >>> 8) & 255, length & 255]
-		const crc = crc32(body)
-		const crcBytes = [(crc >>> 24) & 255, (crc >>> 16) & 255, (crc >>> 8) & 255, crc & 255]
-		return [...lengthBytes, ...body, ...crcBytes]
-	}
-	const signature = [137, 80, 78, 71, 13, 10, 26, 10]
-	const ihdr = chunk("IHDR", [
-		(size >>> 24) & 255, (size >>> 16) & 255, (size >>> 8) & 255, size & 255,
-		(size >>> 24) & 255, (size >>> 16) & 255, (size >>> 8) & 255, size & 255,
-		8, 2, 0, 0, 0
-	])
-	const raw = []
-	for (let y = 0; y < size; y++) {
-		raw.push(0)
-		for (let x = 0; x < size; x++) {
-			raw.push(red, green, blue)
-		}
-	}
-	const adler = (() => {
-		let a = 1
-		let b = 0
-		for (const byte of raw) {
-			a = (a + byte) % 65521
-			b = (b + a) % 65521
-		}
-		return ((b << 16) | a) >>> 0
-	})()
-	const compressed = [0x78, 0x01]
-	let offset = 0
-	while (offset < raw.length) {
-		const blockLength = Math.min(65535, raw.length - offset)
-		const isLast = offset + blockLength >= raw.length ? 1 : 0
-		compressed.push(isLast)
-		compressed.push(blockLength & 255, (blockLength >>> 8) & 255)
-		compressed.push(~blockLength & 255, (~blockLength >>> 8) & 255)
-		for (let i = 0; i < blockLength; i++) {
-			compressed.push(raw[offset + i])
-		}
-		offset += blockLength
-	}
-	compressed.push((adler >>> 24) & 255, (adler >>> 16) & 255, (adler >>> 8) & 255, adler & 255)
-	const idat = chunk("IDAT", compressed)
-	const iend = chunk("IEND", [])
-	return Buffer.from([...signature, ...ihdr, ...idat, ...iend])
+const wood = "#f6dca0"
+const woodEdge = "#caa15c"
+const ink = "#c0392b"
+const background = "#b5651d"
+
+// A maskable icon is cropped by the launcher to whatever shape it likes — Huawei rounds it,
+// others use a squircle or a circle. Two rules follow: the background must reach every
+// corner, and everything that must survive the crop stays inside the centre 80% (radius 40
+// of this 100 viewBox). The disc is radius 38 plus a 1.25 half-stroke, so it just fits.
+function iconSvg() {
+	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+	<rect width="100" height="100" fill="${background}"/>
+	<circle cx="50" cy="50" r="38" fill="${wood}" stroke="${woodEdge}" stroke-width="2.5"/>
+	<circle cx="50" cy="50" r="32" fill="none" stroke="${ink}" stroke-width="2"/>
+	<text x="50" y="50" fill="${ink}" font-family="Kaiti SC, KaiTi, STKaiti, Songti SC, serif" font-size="46" font-weight="bold" text-anchor="middle" dominant-baseline="central">象</text>
+</svg>
+`
 }
 
-mkdirSync(new URL("../public/icons/", import.meta.url), { recursive: true })
 const dir = new URL("../public/icons/", import.meta.url)
-writeFileSync(new URL("pwa-192.png", dir), pngSolid(192, 181, 101, 29))
-writeFileSync(new URL("pwa-512.png", dir), pngSolid(512, 181, 101, 29))
-writeFileSync(new URL("apple-touch-icon.png", dir), pngSolid(180, 181, 101, 29))
-console.log("wrote 3 png icons")
+mkdirSync(dir, { recursive: true })
+
+const svgPath = new URL("icon.svg", dir)
+writeFileSync(svgPath, iconSvg())
+
+// rsvg-convert rasterizes the text with the system font, so the PNGs carry the glyph as
+// pixels and no phone needs a CJK font to show the icon.
+const sizes = [
+	{ file: "pwa-192.png", size: 192 },
+	{ file: "pwa-512.png", size: 512 },
+	{ file: "apple-touch-icon.png", size: 180 },
+]
+for (const each of sizes) {
+	execFileSync("rsvg-convert", [
+		"--width", String(each.size),
+		"--height", String(each.size),
+		"--output", new URL(each.file, dir).pathname,
+		svgPath.pathname,
+	])
+	console.log(`wrote ${each.file} ${each.size}x${each.size}`)
+}
+console.log("wrote icon.svg + 3 png icons")
